@@ -1,0 +1,59 @@
+namespace blood_calculator.bridge
+
+fn after(commands: [str; 2]) -> Reply {
+    let s = Session.new()
+    let _ = s.respond(commands[0])
+    s.respond(commands[1])
+}
+
+test "bridge keeps keypad state and the expression line" {
+    let s = Session.new()
+    assert s.respond("std 2+3").expression == "2 +"
+    assert s.respond("std *").expression == "5 ×"
+    let done = s.respond("std 4=")
+    assert done.display == "20"
+    assert done.expression == "5 × 4 ="
+    assert s.respond("std 7").expression == ""
+    assert after(["std 200+10", "std %"]).expression == "200 + 20"
+}
+
+test "bridge reports engine errors and resets on new input" {
+    let s = Session.new()
+    let failed = s.respond("std 1/0=")
+    assert failed.error
+    assert failed.display == "Cannot divide by zero"
+    assert failed.expression == "1 ÷ 0 ="
+    assert s.respond("std +").expression == "1 ÷ 0 ="
+    let fresh = s.respond("std 7")
+    assert !fresh.error
+    assert fresh.display == "7"
+    assert after(["std 0", "std i"]).display == "Cannot divide by zero"
+    assert after(["reset", "sci 0/0"]).display == "Result is undefined"
+    assert after(["reset", "sci sqrt(-1)"]).display == "Invalid input"
+    assert after(["reset", "prog -7/2"]).hex == "FFFFFFFFFFFFFFFD"
+    assert after(["reset", "bogus"]).error
+}
+
+test "bridge memory" {
+    let s = Session.new()
+    let _ = s.respond("std 8")
+    assert s.respond("mem ms").memory[0] == "8"
+    assert s.respond("std 2").display == "2"
+    assert s.respond("mem m+").memory[0] == "10"
+    assert s.respond("mem m- 2*2").memory[0] == "6"
+    let _ = s.respond("std c5+")
+    let recalled = s.respond("mem mr")
+    assert recalled.display == "6"
+    assert recalled.expression == "5 + 6"
+    assert s.respond("std =").display == "11"
+    assert s.respond("mem mc").memory.is_empty()
+}
+
+test "GUI embeds the CSS exported by theme.blood" {
+    provide { std.sys.Host } {
+        let page = std.sys.Fs.read_text("ui/index.html")?.replace("\r\n", "\n")
+        for theme in blood_calculator.themes() {
+            assert page.contains(theme.css_variables())
+        }
+    }
+}

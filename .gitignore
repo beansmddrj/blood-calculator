@@ -1,0 +1,12 @@
+﻿# Build outputs & local SDK drops
+host/packages/
+host/build/
+host/out/
+dist/
+*.exe
+*.dll
+*.obj
+*.pdb
+*.lib
+*.tmp
+.blood/

@@ -1,0 +1,155 @@
+namespace blood_calculator
+
+@derive(Copy)
+pub struct Repeat { op: Op, operand: f64 }
+
+/// Immediate-execution keypad machine: each operator folds the one before it.
+pub struct Standard {
+    value: f64 = 0.0,
+    typed: str = "",
+    acc: f64 = 0.0,
+    pending: Option<Op> = .None,
+    repeat: Option<Repeat> = .None,
+    has_operand: bool = false,
+    error: Option<CalcError> = .None,
+}
+
+pub fn Standard.new() -> Standard { Standard {} }
+
+pub fn Standard.display(s: Standard) -> str {
+    if s.error is .Some(e) { return e.message() }
+    if !s.typed.is_empty() { return s.typed.clone() }
+    format_number(s.value)
+}
+
+/// Keys: digits . + - * / = %, n negate, r square root, i reciprocal, s square,
+/// c clear, e clear entry, b backspace.
+pub fn is_standard_key(k: u8) -> bool {
+    (k >= '0' && k <= '9') || has_byte("+-*/x=%.nrisceb ", k)
+}
+
+fn has_byte(s: str, k: u8) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) == k { return true }
+    }
+    false
+}
+
+/// Runs a key sequence such as "200+10%=". Rejects the whole line on an unknown key.
+pub fn Standard.feed(mut s: Standard, keys: str) fails { CalcError } {
+    let line = keys.replace("×", "*").replace("÷", "/")
+    for i in 0..line.len() {
+        if !is_standard_key(line.byte(i)) { fail CalcError.Syntax }
+    }
+    for i in 0..line.len() { s.press(line.byte(i)) }
+}
+
+pub fn Standard.press(mut s: Standard, key: u8) {
+    if key == ' ' { return }
+    if s.error.is_some() {
+        let starts_over = (key >= '0' && key <= '9') || has_byte(".=ceb", key)
+        if !starts_over { return }
+        s = Standard.new()
+        if key == '=' || key == 'b' { return }
+    }
+    try { s.step(key)? } catch {
+        e => { s.error = .Some(e) }
+    }
+}
+
+fn Standard.step(mut s: Standard, key: u8) fails { CalcError } {
+    if (key >= '0' && key <= '9') || key == '.' {
+        s.type_key(key)
+    } else if key == '+' {
+        s.operator(.Add)?
+    } else if key == '-' {
+        s.operator(.Sub)?
+    } else if key == '*' || key == 'x' {
+        s.operator(.Mul)?
+    } else if key == '/' {
+        s.operator(.Div)?
+    } else if key == '=' {
+        s.equals()?
+    } else if key == '%' {
+        s.percent()?
+    } else if key == 'n' {
+        s.negate()
+    } else if key == 'r' {
+        s.set_operand(square_root(s.value)?)
+    } else if key == 'i' {
+        s.set_operand(apply(.Div, 1.0, s.value)?)
+    } else if key == 's' {
+        s.set_operand(apply(.Mul, s.value, s.value)?)
+    } else if key == 'c' {
+        s = Standard.new()
+    } else if key == 'e' {
+        s.set_operand(0.0)
+    } else if key == 'b' && !s.typed.is_empty() {
+        let shorter = s.typed[0..s.typed.len() - 1].clone()
+        s.typed = shorter
+        s.value = std.num.parse_f64(s.typed) ?? 0.0
+    }
+}
+
+fn Standard.type_key(mut s: Standard, key: u8) {
+    if key == '.' {
+        if s.typed.is_empty() { s.typed.push("0") }
+        if !s.typed.contains(".") { s.typed.push(".") }
+    } else {
+        if s.typed == "0" { s.typed = "" }
+        if key >= '0' && key <= '9' && s.typed.len() < 16 { s.typed.push_byte(key) }
+    }
+    s.value = std.num.parse_f64(s.typed) ?? 0.0
+    s.has_operand = true
+}
+
+/// Mid-entry this flips the sign and typing continues.
+fn Standard.negate(mut s: Standard) {
+    if s.typed.is_empty() || s.typed == "0" {
+        s.set_operand(0.0 - s.value)
+        return
+    }
+    let flipped = if s.typed.starts_with("-") { s.typed[1..s.typed.len()].clone() } else { "-${s.typed}" }
+    s.typed = flipped
+    s.value = 0.0 - s.value
+}
+
+fn Standard.set_operand(mut s: Standard, x: f64) {
+    // Avoid showing "-0".
+    s.value = if x == 0.0 { 0.0 } else { x }
+    s.typed = ""
+    s.has_operand = true
+}
+
+fn Standard.operator(mut s: Standard, op: Op) fails { CalcError } {
+    if s.pending is .Some(prior) && s.has_operand {
+        s.value = apply(prior, s.acc, s.value)?
+    }
+    s.acc = s.value
+    s.pending = .Some(op)
+    s.typed = ""
+    s.has_operand = false
+}
+
+fn Standard.equals(mut s: Standard) fails { CalcError } {
+    if s.pending is .Some(op) {
+        // With no new operand the display still holds the left side, so "5+=" adds 5.
+        let operand = s.value
+        s.value = apply(op, s.acc, operand)?
+        s.repeat = .Some(Repeat { op, operand })
+    } else if s.repeat is .Some(r) {
+        s.value = apply(r.op, s.value, r.operand)?
+    }
+    s.pending = .None
+    s.typed = ""
+    s.has_operand = false
+}
+
+fn Standard.percent(mut s: Standard) fails { CalcError } {
+    let x = match s.pending {
+        .Some(.Add) | .Some(.Sub) => finite(s.acc * s.value / 100.0)?,
+        .Some(.Mul) | .Some(.Div) => s.value / 100.0,
+        .None => 0.0,
+    }
+    s.set_operand(x)
+}

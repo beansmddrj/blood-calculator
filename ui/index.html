@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="en" data-theme="obsidian">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calculator (parody) - powered by Blood</title>
+<style id="themes">
+/* Output of Theme.css_variables in ../theme.blood; bridge_tests.blood fails if it drifts. */
+:root[data-theme="obsidian"] {
+  --calc-bg: #0F0F14;
+  --calc-fg: #E6E6F0;
+  --calc-accent: #7C9CFF;
+}
+:root[data-theme="slate"] {
+  --calc-bg: #2F3B4C;
+  --calc-fg: #E2E8F0;
+  --calc-accent: #38BDF8;
+}
+:root[data-theme="parchment"] {
+  --calc-bg: #F4ECD8;
+  --calc-fg: #3B2F20;
+  --calc-accent: #9A5B13;
+}
+:root[data-theme="forest"] {
+  --calc-bg: #1E3A2B;
+  --calc-fg: #D7EBD9;
+  --calc-accent: #6FCF97;
+}
+:root[data-theme="terminal-amber"] {
+  --calc-bg: #1A1200;
+  --calc-fg: #FFB000;
+  --calc-accent: #FFD166;
+}
+</style>
+<style>
+  :root {
+    --key: color-mix(in srgb, var(--calc-fg) 11%, var(--calc-bg));
+    --key-soft: color-mix(in srgb, var(--calc-fg) 6%, var(--calc-bg));
+    --key-hover: color-mix(in srgb, var(--calc-fg) 18%, var(--calc-bg));
+    --line: color-mix(in srgb, var(--calc-fg) 16%, var(--calc-bg));
+    --muted: color-mix(in srgb, var(--calc-fg) 62%, var(--calc-bg));
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px;
+    background: var(--calc-bg); color: var(--calc-fg);
+    font: 14px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    transition: background-color .25s, color .25s;
+  }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; border-radius: 5px; }
+  button:disabled { opacity: .35; cursor: default; }
+  button:focus-visible { outline: 2px solid var(--calc-accent); }
+  .window {
+    display: grid; grid-template-columns: minmax(300px, 360px) 260px; width: 100%; max-width: 622px;
+    border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+    box-shadow: 0 18px 50px rgb(0 0 0 / .4);
+  }
+  main { padding: 0 4px 4px; min-width: 0; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; font-size: 12px; }
+  header em { font-size: 11px; color: var(--muted); }
+  #theme { border: 1px solid var(--line); padding: 4px 10px; white-space: nowrap; }
+  #theme::before {
+    content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px;
+    border-radius: 50%; background: var(--calc-accent);
+  }
+  nav { display: flex; gap: 4px; padding: 0 6px; }
+  nav button { padding: 6px 8px; font-weight: 600; border-bottom: 3px solid transparent; border-radius: 0; }
+  nav button[aria-selected="true"] { border-color: var(--calc-accent); }
+  #offline { margin: 8px 6px 0; padding: 8px; border: 1px solid var(--calc-accent); border-radius: 6px; font-size: 12px; }
+  #offline button { text-decoration: underline; color: var(--calc-accent); }
+  .screen { text-align: right; padding: 8px 12px 4px; }
+  #expression { min-height: 20px; color: var(--muted); overflow-wrap: anywhere; }
+  #display { min-height: 62px; font-size: 44px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.4; }
+  #display.medium { font-size: 30px; }
+  #display.small { font-size: 20px; }
+  #bases { padding: 0 6px 4px; }
+  #bases button { display: flex; gap: 12px; width: 100%; padding: 2px 8px; text-align: left; border-left: 3px solid transparent; }
+  #bases button[aria-selected="true"] { border-color: var(--calc-accent); font-weight: 700; }
+  #bases b { width: 32px; flex: none; }
+  #bases span { overflow-wrap: anywhere; min-width: 0; font-family: Consolas, monospace; }
+  #memorybar { display: grid; grid-template-columns: repeat(5, 1fr); padding: 0 2px; }
+  #memorybar button { padding: 5px 0; font-size: 12px; font-weight: 600; }
+  #keys { display: grid; gap: 2px; grid-template-columns: repeat(var(--columns), 1fr); }
+  #keys button { min-height: 46px; background: var(--key-soft); }
+  #keys button.digit { background: var(--key); font-size: 18px; font-weight: 600; }
+  #keys button:enabled:hover, nav button:hover, #memorybar button:enabled:hover,
+  aside button:enabled:hover, #theme:hover { background: var(--key-hover); }
+  #keys button.equals { background: var(--calc-accent); color: var(--calc-bg); font-size: 20px; }
+  #keys button.equals:enabled:hover { background: var(--calc-accent); filter: brightness(1.12); }
+  aside { border-left: 1px solid var(--line); background: var(--key-soft); display: flex; flex-direction: column; min-height: 0; }
+  aside nav { padding-top: 8px; }
+  aside ul { list-style: none; margin: 0; padding: 6px; flex: 1 1 0; overflow-y: auto; min-height: 120px; }
+  aside li button { width: 100%; text-align: right; padding: 6px 8px; overflow-wrap: anywhere; }
+  aside small { display: block; color: var(--muted); }
+  aside strong { font-size: 20px; }
+  footer { font-size: 11px; color: var(--muted); padding: 6px 10px; }
+  @media (max-width: 600px) {
+    .window { grid-template-columns: 1fr; }
+    aside { border-left: 0; border-top: 1px solid var(--line); height: 220px; }
+  }
+</style>
+</head>
+<body>
+<div class="window">
+  <main>
+    <header>
+      <span>🩸 Calculator <em>(definitely not Microsoft's)</em></span>
+      <button id="theme" type="button">Theme</button>
+    </header>
+    <nav id="modes">
+      <button type="button" data-mode="std">Standard</button>
+      <button type="button" data-mode="sci">Scientific</button>
+      <button type="button" data-mode="prog">Programmer</button>
+    </nav>
+    <div id="offline" hidden>
+      Blood engine offline, so the keys are disabled. Run <code>.\ui\start.ps1</code> and open the address it prints.
+      <button id="retry" type="button">Retry</button>
+    </div>
+    <div class="screen">
+      <div id="expression"></div>
+      <div id="display" aria-live="polite">0</div>
+    </div>
+    <div id="bases" hidden></div>
+    <div id="memorybar"></div>
+    <div id="keys"></div>
+  </main>
+  <aside>
+    <nav id="tabs">
+      <button type="button" data-tab="history">History</button>
+      <button type="button" data-tab="memory">Memory</button>
+    </nav>
+    <ul id="list"></ul>
+    <footer>Every answer is computed by Blood. No telemetry, no currency converter, no regrets.</footer>
+  </aside>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+// Theme: the list comes from the exported CSS itself.
+const themes = [...$("themes").textContent.matchAll(/data-theme="([a-z-]+)"/g)].map(m => m[1]);
+function useTheme(slug) {
+  document.documentElement.dataset.theme = slug;
+  $("theme").textContent = "Theme: " + slug.split("-").map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
+  $("theme").title = "Cycle background color";
+  try { localStorage.setItem("blood-calc-theme", slug); } catch {}
+  // Cookies ignore the port, which the desktop host picks anew on every launch.
+  document.cookie = `blood-calc-theme=${slug}; max-age=31536000; path=/; SameSite=Strict`;
+}
+$("theme").onclick = () =>
+  useTheme(themes[(themes.indexOf(document.documentElement.dataset.theme) + 1) % themes.length]);
+let saved = document.cookie.match(/(?:^|; )blood-calc-theme=([a-z-]+)/)?.[1];
+try { saved ??= localStorage.getItem("blood-calc-theme"); } catch {}
+useTheme(themes.includes(saved) ? saved : themes[0]);
+
+// Keys are [label, action, value, style]. Glyphs are shown; ASCII goes to the engine.
+const num = d => [d, "digit", d, "digit"];
+const std = (label, key, style) => [label, "std", key, style];
+const add = (label, send, style) => [label, "add", send, style];
+const layouts = {
+  std: { columns: 4, keys: [
+    std("%", "%"), std("CE", "e"), std("C", "c"), std("⌫", "b"),
+    std("¹/x", "i"), std("x²", "s"), std("√x", "r"), std("÷", "/"),
+    std("7", "7", "digit"), std("8", "8", "digit"), std("9", "9", "digit"), std("×", "*"),
+    std("4", "4", "digit"), std("5", "5", "digit"), std("6", "6", "digit"), std("−", "-"),
+    std("1", "1", "digit"), std("2", "2", "digit"), std("3", "3", "digit"), std("+", "+"),
+    std("+/−", "n", "digit"), std("0", "0", "digit"), std(".", ".", "digit"), std("=", "=", "equals"),
+  ] },
+  sci: { columns: 5, keys: [
+    add("x²", "^2"), ["¹/x", "add", "1/(", "", "1÷("], add("π", "pi"), add("e", "e"), ["C", "clear"],
+    ["√x", "add", "sqrt(", "", "√("], add("(", "("), add(")", ")"), add("n!", "!"), ["⌫", "back"],
+    add("xʸ", "^"), num("7"), num("8"), num("9"), ["÷", "add", "/"],
+    ["10ˣ", "add", "10^", "", "10^"], num("4"), num("5"), num("6"), ["×", "add", "*"],
+    ["log", "add", "log(", "", "log("], num("1"), num("2"), num("3"), ["−", "add", "-"],
+    ["ln", "add", "ln(", "", "ln("], ["+/−", "negate", "", "digit"], num("0"), num("."), ["+", "add", "+"],
+    add("mod", "mod"), ["=", "equals", "", "equals span4"],
+  ] },
+  prog: { columns: 5, keys: [
+    num("A"), add("(", "("), add(")", ")"), ["C", "clear"], ["⌫", "back"],
+    num("B"), num("7"), num("8"), num("9"), ["÷", "add", "/"],
+    num("C"), num("4"), num("5"), num("6"), ["×", "add", "*"],
+    num("D"), num("1"), num("2"), num("3"), ["−", "add", "-"],
+    num("E"), ["+/−", "negate", "", "digit"], num("0"), add("mod", "mod"), ["+", "add", "+"],
+    num("F"), ["=", "equals", "", "equals span4"],
+  ] },
+};
+const radixes = { HEX: [16, "0x"], DEC: [10, ""], OCT: [8, "0o"], BIN: [2, "0b"] };
+const pretty = { "*": "×", "/": "÷", "-": "−", "mod": " mod ", "pi": "π" };
+
+let mode = "std", tab = "history", base = "DEC", online = false;
+let tokens = [];      // Scientific/Programmer input: {send, show, digit}
+let done = false;     // the display holds a result
+let failed = false;
+let history = [], memory = [];
+
+const source = () => tokens.map(t => t.send).join("");
+const shown = () => tokens.map(t => t.show).join("");
+
+async function engine(command) {
+  if (!location.protocol.startsWith("http")) throw setOnline(false);
+  try {
+    const response = await fetch("/api", { method: "POST", headers: { "X-Calc": "1" }, body: command,
+                                           signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error(response.statusText);
+    const reply = await response.json();
+    memory = reply.memory;
+    setOnline(true);
+    return reply;
+  } catch (error) {
+    setOnline(false);
+    throw error;
+  }
+}
+
+function setOnline(value) {
+  online = value;
+  $("offline").hidden = value;
+  updateDisabled();
+  return new Error(value ? "" : "offline");
+}
+
+function screen(text, expression) {
+  const display = $("display");
+  display.textContent = text;
+  display.className = text.length > 28 ? "small" : text.length > 12 ? "medium" : "";
+  if (expression !== undefined) $("expression").textContent = expression;
+}
+
+// Splits a number into one token per character so backspace works.
+function literal(text) {
+  const out = [];
+  const negative = text.startsWith("-");
+  if (negative) out.push(minus());
+  const prefix = mode === "prog" ? radixes[base][1] : "";
+  [...text.slice(negative ? 1 : 0)].forEach((c, i) =>
+    out.push({ send: (i === 0 ? prefix : "") + c, show: c, digit: true }));
+  return out;
+}
+
+// A negative value is parenthesized so that "x²" applies to the whole of it.
+function valueTokens(text) {
+  return text.startsWith("-") ? grouped(literal(text)) : literal(text);
+}
+
+function startFresh(keepResult) {
+  if (failed) tokens = [];
+  else if (done && !keepResult) tokens = [];
+  if (done || failed) $("expression").textContent = "";
+  done = failed = false;
+}
+
+function addDigit(d) {
+  startFresh(false);
+  // Typing after a negated or recalled value replaces it.
+  if (tokens[tokens.length - 1]?.closesValue) tokens.splice(operandStart());
+  const starts = !tokens.length || !tokens[tokens.length - 1].digit;
+  const prefix = mode === "prog" && starts ? radixes[base][1] : "";
+  tokens.push({ send: prefix + d, show: d, digit: true });
+}
+
+function addToken(send, show) {
+  // Operators continue from the previous result; anything else starts over.
+  startFresh(/^([-+*\/^!]|\^2|mod)$/.test(send));
+  // "−7 x²" means (−7)², so group the negated operand before a postfix operator.
+  if (/^(\^2|\^|!)$/.test(send)) {
+    const at = operandStart();
+    if (at < tokens.length && tokens[at - 1]?.negation) tokens.splice(at - 1, Infinity, ...grouped(tokens.slice(at - 1)));
+  }
+  tokens.push({ send, show: show ?? pretty[send] ?? send });
+}
+
+// Index where the trailing number or parenthesized group begins.
+function operandStart() {
+  let at = tokens.length;
+  if (tokens[at - 1]?.send === ")") {
+    let depth = 0;
+    do {
+      const { send } = tokens[--at];
+      depth += send === ")" ? 1 : send.endsWith("(") ? -1 : 0;
+    } while (depth && at > 0);
+  } else {
+    while (at > 0 && tokens[at - 1].digit) at--;
+  }
+  return at;
+}
+
+const minus = () => ({ send: "-", show: "−", negation: true });
+const grouped = inner => [{ send: "(", show: "(" }, ...inner, { send: ")", show: ")", closesValue: true }];
+
+function negate() {
+  if (failed) startFresh(false);
+  const at = done ? 0 : operandStart();
+  const operand = tokens.slice(at);
+  const last = operand[operand.length - 1];
+  const unwrap = operand[0]?.send === "(" && operand[1]?.negation && last.closesValue;
+  if (unwrap) {
+    tokens.splice(at, operand.length, ...operand.slice(2, -1));
+  } else if (!done && tokens[at - 1]?.negation) {
+    tokens.splice(at - 1, 1);
+  } else if (!done && operand.every(t => t.digit)) {
+    tokens.splice(at, 0, minus());
+  } else {
+    // A finished expression is negated as a whole, not just its first term.
+    const single = operand.every(t => t.digit) || last.send === ")" && operandStart() === at;
+    tokens.splice(at, operand.length, ...grouped([minus(), ...(single ? operand : grouped(operand))]));
+  }
+  // A negated result is still a result: the next digit replaces it.
+  if (done || unwrap) tokens[tokens.length - 1].closesValue = true;
+  if (done) $("expression").textContent = "";
+  done = false;
+}
+
+function record(expression, result) {
+  history.unshift({ mode, expression, result });
+  history.length = Math.min(history.length, 50);
+}
+
+async function preview() {
+  const bases = { HEX: "", DEC: "", OCT: "", BIN: "" };
+  if (tokens.length) {
+    const reply = await engine("prog " + source());
+    if (!reply.error) Object.assign(bases, { HEX: reply.hex, DEC: reply.display, OCT: reply.oct, BIN: reply.bin });
+  } else {
+    Object.assign(bases, { HEX: "0", DEC: "0", OCT: "0", BIN: "0" });
+  }
+  for (const name in bases) $("base-" + name).textContent = bases[name] || "—";
+}
+
+async function equals() {
+  if (!tokens.length || done || failed) return;
+  const expression = shown() + " =";
+  const reply = await engine(mode + " " + source());
+  screen(reply.display, expression);
+  if (reply.error) { failed = true; return; }
+  record(expression, reply.display);
+  tokens = valueTokens(mode === "prog" ? reply[base === "DEC" ? "display" : base.toLowerCase()] : reply.display);
+  done = true;
+  if (mode === "prog") {
+    screen(mode === "prog" && base !== "DEC" ? reply[base.toLowerCase()] : reply.display);
+    await preview();
+  }
+}
+
+async function showStandard(command) {
+  const reply = await engine(command);
+  screen(reply.display, reply.expression);
+  return reply;
+}
+
+async function press(action, value, show) {
+  if (action === "std") {
+    const reply = await showStandard("std " + value);
+    if (value === "=" && !reply.error && reply.expression) record(reply.expression, reply.display);
+  } else if (action === "equals") {
+    await equals();
+  } else {
+    if (action === "digit") addDigit(value);
+    else if (action === "add") addToken(value, show);
+    else if (action === "negate") negate();
+    else if (action === "clear") { tokens = []; done = failed = false; $("expression").textContent = ""; }
+    else if (action === "back") {
+      if (done || failed) { if (failed) tokens = []; done = failed = false; $("expression").textContent = ""; }
+      else tokens.pop();
+    }
+    screen(shown() || "0");
+    if (mode === "prog") await preview();
+  }
+  renderList();
+}
+
+async function setBase(next) {
+  let text = "";
+  if (tokens.length && !failed) {
+    const reply = await engine("prog " + source());
+    if (!reply.error) text = reply[next === "DEC" ? "display" : next.toLowerCase()];
+  }
+  base = next;
+  tokens = text ? literal(text) : [];
+  done = failed = false;
+  screen(text || "0", "");
+  renderBases();
+  await preview();
+}
+
+async function memoryAction(action) {
+  const expr = mode === "sci" && action !== "mc" && action !== "mr" ? " " + (source() || "0") : "";
+  const reply = await engine("mem " + action + expr);
+  if (reply.error) { screen(reply.display); failed = true; }
+  else if (mode === "std") screen(reply.display, reply.expression);
+  else if (action === "mr" && memory.length) {
+    startFresh(false);
+    // After an operator the recalled value is appended; after a number it replaces the input.
+    if (tokens.length && (tokens[tokens.length - 1].digit || tokens[tokens.length - 1].send === ")")) tokens = [];
+    tokens.push(...valueTokens(memory[0]));
+    screen(shown());
+  } else if (action !== "mc") {
+    done = true;
+  }
+  renderList();
+}
+
+async function recall(item) {
+  if (mode === "std") { await showStandard("recall " + item); return; }
+  if (mode === "prog" && base !== "DEC") { base = "DEC"; renderBases(); }
+  tokens = valueTokens(item);
+  done = failed = false;
+  screen(shown(), "");
+  if (mode === "prog") await preview();
+}
+
+async function switchMode(next) {
+  mode = next;
+  base = "DEC";
+  tokens = [];
+  done = failed = false;
+  render();
+  screen("0", "");
+  await showStandard("reset").then(() => screen("0", ""));
+  if (mode === "prog") await preview();
+}
+
+// Serialize input so fast typing cannot reorder engine calls.
+let queue = Promise.resolve();
+const run = task => queue = queue.then(task).catch(error => console.warn(error));
+
+function button(label, onClick, className = "") {
+  const element = document.createElement("button");
+  element.type = "button";
+  element.textContent = label;
+  element.className = className;
+  element.onclick = () => run(onClick);
+  return element;
+}
+
+function renderBases() {
+  $("bases").hidden = mode !== "prog";
+  $("bases").replaceChildren(...Object.keys(radixes).map(name => {
+    const row = button("", () => setBase(name));
+    row.setAttribute("aria-selected", name === base);
+    const label = document.createElement("b");
+    const value = document.createElement("span");
+    label.textContent = name;
+    value.id = "base-" + name;
+    value.textContent = "0";
+    row.append(label, value);
+    return row;
+  }));
+  updateDisabled();
+}
+
+function render() {
+  for (const b of $("modes").children) b.setAttribute("aria-selected", b.dataset.mode === mode);
+  const layout = layouts[mode];
+  $("keys").style.setProperty("--columns", layout.columns);
+  $("keys").replaceChildren(...layout.keys.map(([label, action, value, style, show]) => {
+    const key = button(label, () => press(action, value, show), style || "");
+    if (style?.includes("span4")) key.style.gridColumn = "span 4";
+    key.dataset.action = action;
+    key.dataset.value = value ?? "";
+    return key;
+  }));
+  $("memorybar").hidden = mode === "prog";
+  $("memorybar").replaceChildren(...["MC", "MR", "M+", "M−", "MS"].map(label =>
+    button(label, () => memoryAction(label.toLowerCase().replace("−", "-")))));
+  renderBases();
+  renderList();
+  updateDisabled();
+}
+
+function updateDisabled() {
+  for (const element of document.querySelectorAll("#keys button, #memorybar button, #bases button, #list button")) {
+    const { action, value } = element.dataset;
+    const badDigit = mode === "prog" && action === "digit" && !(parseInt(value, 16) < radixes[base][0]);
+    element.disabled = !online || badDigit;
+  }
+  // MC and MR need something to act on.
+  [...$("memorybar").children].slice(0, 2).forEach(b => b.disabled ||= !memory.length);
+}
+
+function renderList() {
+  for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.tab === tab);
+  const entries = tab === "history"
+    ? history.filter(h => h.mode === mode).map(h => ({ note: h.expression, value: h.result }))
+    : memory.map(value => ({ note: "", value }));
+  $("list").replaceChildren(...entries.map(entry => {
+    const item = document.createElement("li");
+    const pick = button("", () => recall(entry.value));
+    const note = document.createElement("small");
+    const value = document.createElement("strong");
+    note.textContent = entry.note;
+    value.textContent = entry.value;
+    pick.append(note, value);
+    item.append(pick);
+    return item;
+  }));
+  if (!entries.length) {
+    const empty = document.createElement("li");
+    empty.textContent = tab === "history" ? "There's no history yet" : "There's nothing saved in memory";
+    $("list").append(empty);
+  }
+  updateDisabled();
+}
+
+for (const b of $("modes").children) b.onclick = () => run(() => switchMode(b.dataset.mode));
+for (const b of $("tabs").children) b.onclick = () => { tab = b.dataset.tab; renderList(); };
+$("retry").onclick = () => run(() => switchMode(mode));
+
+const shortcuts = { Enter: "=", Backspace: "b", Delete: "e", Escape: "c" };
+document.addEventListener("keydown", event => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const key = shortcuts[event.key] ?? event.key;
+  const wanted = mode === "std" ? key
+    : { "=": "equals", b: "back", c: "clear" }[key];
+  const target = [...$("keys").children].find(element => {
+    const { action, value } = element.dataset;
+    if (mode === "std") return value === wanted;
+    if (wanted) return action === wanted;
+    return (action === "digit" && value === key.toUpperCase()) || (action === "add" && value === key);
+  });
+  if (target) {
+    event.preventDefault();
+    target.click();
+  }
+});
+
+render();
+run(() => switchMode("std"));
+</script>
+</body>
+</html>

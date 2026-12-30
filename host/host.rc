@@ -1,0 +1,8 @@
+#include "resource.h"
+
+// The payload files are staged by build.ps1 and found through rc's include path.
+IDR_BRIDGE    RCDATA "calc-bridge.exe"
+IDR_VCRUNTIME RCDATA "vcruntime140.dll"
+IDR_PAGE      RCDATA "index.html"
+
+1 24 "app.manifest"

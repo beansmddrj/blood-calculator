@@ -1,0 +1,156 @@
+namespace blood_calculator
+
+fn std_keys(keys: str) -> str fails { CalcError } {
+    let s = Standard.new()
+    s.feed(keys)?
+    s.display()
+}
+
+fn sci(src: str) -> str {
+    try { format_number(eval_scientific(src)?) } catch {
+        e => e.message()
+    }
+}
+
+fn prog(src: str) -> str {
+    try { "${eval_programmer(src)?}" } catch {
+        e => e.message()
+    }
+}
+
+test "standard executes immediately" {
+    assert std_keys("2+3*4=")? == "20"
+    assert std_keys("2+3*4==")? == "80"
+    assert std_keys("5+=")? == "10"
+    assert std_keys("5+==")? == "15"
+    assert std_keys("2+3=7=")? == "10"
+    assert std_keys("5+*3=")? == "15"
+}
+
+test "standard percent" {
+    assert std_keys("200+10%=")? == "220"
+    assert std_keys("200-10%=")? == "180"
+    assert std_keys("200*10%=")? == "20"
+    assert std_keys("200/10%=")? == "2000"
+}
+
+test "standard errors reset on new input" {
+    assert std_keys("1/0=")? == "Cannot divide by zero"
+    assert std_keys("0/0=")? == "Result is undefined"
+    assert std_keys("9nr")? == "Invalid input"
+    assert std_keys("1/0=+*%")? == "Cannot divide by zero"
+    assert std_keys("1/0=7")? == "7"
+    assert std_keys("1/0=7+1=")? == "8"
+    assert std_keys("1/0==")? == "0"
+}
+
+test "standard display and editing" {
+    assert std_keys("0.1+0.2=")? == "0.3"
+    assert std_keys("1/3=")? == "0.3333333333333333"
+    assert std_keys("12b+3=")? == "4"
+    assert std_keys("8+9e2=")? == "10"
+    assert std_keys("007.50")? == "7.50"
+    assert std_keys("5n3")? == "-53"
+    assert std_keys("5nn+1=")? == "6"
+    assert std_keys("4i")? == "0.25"
+    assert std_keys("0i")? == "Cannot divide by zero"
+    assert std_keys("3+4s=")? == "19"
+}
+
+test "standard rejects a bad line without applying it" {
+    let s = Standard.new()
+    s.feed("5")?
+    let refused = try { s.feed("+2?")? ; false } catch { e => e == CalcError.Syntax }
+    assert refused
+    assert s.display() == "5"
+}
+
+test "scientific precedence and associativity" {
+    assert sci("2 + 3 * 4") == "14"
+    assert sci("(2 + 3) × 4") == "20"
+    assert sci("2 ^ 3 ^ 2") == "64"
+    assert sci("-2 ^ 2") == "-4"
+    assert sci("2 ^ -1") == "0.5"
+    assert sci("5! + sqrt(16) + log(100) + ln(e)") == "127"
+    assert sci("-7 mod 3") == "2"
+}
+
+test "scientific errors are distinct" {
+    assert sci("1 / 0") == "Cannot divide by zero"
+    assert sci("0 / 0") == "Result is undefined"
+    assert sci("sqrt(-1)") == "Invalid input"
+    assert sci("log(0)") == "Invalid input"
+    assert sci("(-1)!") == "Invalid input"
+    assert sci("10 ^ 400") == "Overflow"
+    assert sci("(1 + 2") == "Invalid expression"
+    assert sci("2 +") == "Invalid expression"
+}
+
+test "deep nesting is refused, not a crash" {
+    let src = ""
+    for _ in 0..5000 { src.push("(") }
+    assert sci(src) == "Invalid expression"
+    assert prog(src) == "Invalid expression"
+}
+
+test "number formatting" {
+    assert format_number(1234.5) == "1234.5"
+    assert format_number(-0.000125) == "-0.000125"
+    assert format_number(1.0e15) == "1000000000000000"
+    assert format_number(1.0e16) == "1e+16"
+    assert format_number(2.5e-12) == "2.5e-12"
+}
+
+test "programmer truncates and wraps" {
+    assert prog("7 / 2") == "3"
+    assert prog("-7 / 2") == "-3"
+    assert prog("-7 mod 2") == "-1"
+    assert prog("2 + 3 * 4") == "14"
+    assert prog("18446744073709551615 + 1") == "0"
+    assert prog("0xFFFFFFFFFFFFFFFF + 1") == "0"
+    assert prog("0xFFFFFFFFFFFFFFFF") == "-1"
+    assert prog("0x8000000000000000 / -1") == "-9223372036854775808"
+    assert prog("0x8000000000000000 mod -1") == "0"
+}
+
+test "programmer errors and radix output" {
+    assert prog("1 / 0") == "Cannot divide by zero"
+    assert prog("0 / 0") == "Result is undefined"
+    assert prog("18446744073709551616") == "Overflow"
+    assert prog("12z") == "Invalid expression"
+    assert to_radix(-1, 16) == "FFFFFFFFFFFFFFFF"
+    assert to_radix(10, 2) == "1010"
+    assert to_radix(0, 8) == "0"
+}
+
+test "themes cycle through all five and wrap" {
+    let t = Theme.Obsidian
+    for expected in themes() {
+        assert t == expected
+        t = t.next()
+    }
+    assert t == Theme.Obsidian
+}
+
+test "theme formatting" {
+    assert ansi_rgb("#FFB000") == "255;176;0"
+    assert Theme.TerminalAmber.paint("7") == "\x1b[38;2;255;176;0;48;2;26;18;0m 7 \x1b[0m"
+    assert Theme.Slate.css_variables() == ":root[data-theme=\"slate\"] {\n  --calc-bg: #2F3B4C;\n  --calc-fg: #E2E8F0;\n  --calc-accent: #38BDF8;\n}\n"
+    assert parse_theme("Terminal Amber").is_some()
+    assert parse_theme("neon").is_none()
+    assert swatches(.Forest, false).contains("* #1E3A2B  Forest")
+}
+
+test "app routes modes and commands" {
+    let a = App.new()
+    let _ = a.handle(":color off")
+    assert a.handle("2+3*4=") == "[Standard] 20\n"
+    let _ = a.handle(":sci")
+    assert a.handle("2+3*4") == "[Scientific] 14\n"
+    let _ = a.handle(":prog")
+    assert a.handle("5") == "[Programmer] DEC 5  HEX 5  OCT 5  BIN 101\n"
+    assert a.handle(":theme") == "theme: Slate #2F3B4C\n"
+    assert a.handle(":theme forest") == "theme: Forest #1E3A2B\n"
+    let _ = a.handle(":quit")
+    assert a.quit
+}

@@ -1,0 +1,20 @@
+namespace blood_calculator
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let app = App.new()
+    std.sys.Stdio.write_out("Blood Calculator - :help for commands, :quit to exit\n")?
+    let pending = std.bytes.Bytes.new()
+    let eof = false
+    while !app.quit && !eof {
+        eof = std.sys.Stdio.read_in(mut pending)? == 0
+        // A final line may arrive without a newline.
+        if eof && !pending.is_empty() { pending.push_byte('\n') }
+        while !app.quit {
+            let end = pending.view_of().find_byte(0, pending.len(), '\n')
+            if end == pending.len() { break }
+            let line = std.text.from_utf8_lossy(pending.view_of()[0..end])
+            pending.consume(end + 1)
+            std.sys.Stdio.write_out(app.handle(line))?
+        }
+    }
+}

@@ -1,0 +1,91 @@
+namespace blood_calculator
+
+@derive(Copy, Eq, Show)
+pub enum Theme { Obsidian, Slate, Parchment, Forest, TerminalAmber }
+
+pub struct Palette { bg: str, fg: str, accent: str }
+
+pub fn themes() -> [Theme; 5] {
+    [Theme.Obsidian, Theme.Slate, Theme.Parchment, Theme.Forest, Theme.TerminalAmber]
+}
+
+pub fn Theme.next(t: Theme) -> Theme {
+    match t {
+        .Obsidian => .Slate,
+        .Slate => .Parchment,
+        .Parchment => .Forest,
+        .Forest => .TerminalAmber,
+        .TerminalAmber => .Obsidian,
+    }
+}
+
+pub fn Theme.slug(t: Theme) -> str {
+    match t {
+        .Obsidian => "obsidian",
+        .Slate => "slate",
+        .Parchment => "parchment",
+        .Forest => "forest",
+        .TerminalAmber => "terminal-amber",
+    }
+}
+
+pub fn Theme.title(t: Theme) -> str {
+    match t {
+        .Obsidian => "Obsidian",
+        .Slate => "Slate",
+        .Parchment => "Parchment",
+        .Forest => "Forest",
+        .TerminalAmber => "Terminal Amber",
+    }
+}
+
+pub fn Theme.palette(t: Theme) -> Palette {
+    match t {
+        .Obsidian => Palette { bg: "#0F0F14", fg: "#E6E6F0", accent: "#7C9CFF" },
+        .Slate => Palette { bg: "#2F3B4C", fg: "#E2E8F0", accent: "#38BDF8" },
+        .Parchment => Palette { bg: "#F4ECD8", fg: "#3B2F20", accent: "#9A5B13" },
+        .Forest => Palette { bg: "#1E3A2B", fg: "#D7EBD9", accent: "#6FCF97" },
+        .TerminalAmber => Palette { bg: "#1A1200", fg: "#FFB000", accent: "#FFD166" },
+    }
+}
+
+fn channel(hex: str, at: u64) -> u64 {
+    std.num.parse_u64_radix(hex[at..at + 2], 16) ?? 0
+}
+
+/// "R;G;B" for an ANSI 24-bit color from "#RRGGBB".
+pub fn ansi_rgb(hex: str) -> str {
+    "${channel(hex, 1)};${channel(hex, 3)};${channel(hex, 5)}"
+}
+
+pub fn Theme.paint(t: Theme, text: str) -> str {
+    let p = t.palette()
+    "\x1b[38;2;${ansi_rgb(p.fg)};48;2;${ansi_rgb(p.bg)}m $text \x1b[0m"
+}
+
+/// One line per theme: a color block, name and background hex; "*" marks `active`.
+pub fn swatches(active: Theme, color: bool) -> str {
+    let out = ""
+    for t in themes() {
+        let p = t.palette()
+        out.push(if t == active { "* " } else { "  " })
+        if color { out.push("\x1b[48;2;${ansi_rgb(p.bg)}m    \x1b[0m ") }
+        out.push("${p.bg}  ${t.title()}\n")
+    }
+    out
+}
+
+pub fn Theme.css_variables(t: Theme) -> str {
+    let p = t.palette()
+    ":root[data-theme=\"${t.slug()}\"] {\n  --calc-bg: ${p.bg};\n  --calc-fg: ${p.fg};\n  --calc-accent: ${p.accent};\n}\n"
+}
+
+/// Accepts "Terminal Amber", "terminal-amber" or "amber", in any case.
+pub fn parse_theme(name: str) -> Option<Theme> {
+    let wanted = std.text.ascii_lower_str(name).replace(" ", "-")
+    if wanted == "amber" { return .Some(.TerminalAmber) }
+    for t in themes() {
+        if t.slug() == wanted { return .Some(t) }
+    }
+    .None
+}

@@ -1,0 +1,91 @@
+namespace blood_calculator
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Standard, Scientific, Programmer }
+
+pub fn Mode.title(m: Mode) -> str {
+    match m {
+        .Standard => "Standard",
+        .Scientific => "Scientific",
+        .Programmer => "Programmer",
+    }
+}
+
+pub struct App {
+    mode: Mode = .Standard,
+    theme: Theme = .Obsidian,
+    standard: Standard = Standard {},
+    color: bool = true,
+    quit: bool = false,
+}
+
+pub fn App.new() -> App { App {} }
+
+pub fn help_text() -> str {
+    "Commands:\n  :std  :sci  :prog        switch mode\n  :theme [name]            cycle or pick a theme\n  :themes                  show swatches\n  :css                     CSS variables for the current theme\n  :color on|off            ANSI styling\n  :help  :quit\nStandard keys: 0-9 . + - * / = %  n negate, r sqrt, i 1/x, s square, c clear, e clear entry, b backspace\nScientific: + - * / ^ ! mod ( ) sqrt() log() ln() pi e\nProgrammer: + - * / mod ( ), literals 0x 0o 0b (QWORD)\n"
+}
+
+fn App.show(a: App, value: str) -> str {
+    let line = "[${a.mode.title()}] $value"
+    if a.color { "${a.theme.paint(line)}\n" } else { "$line\n" }
+}
+
+/// Handles one input line and returns the text to print.
+pub fn App.handle(mut a: App, input: str) -> str {
+    let line = input.trim()
+    if line.is_empty() { return "" }
+    if line.starts_with(":") { return a.command(line) }
+    match a.mode {
+        .Standard => {
+            try {
+                a.standard.feed(line)?
+                a.show(a.standard.display())
+            } catch {
+                e => a.show(e.message())
+            }
+        }
+        .Scientific => {
+            try { a.show(format_number(eval_scientific(line)?)) } catch {
+                e => a.show(e.message())
+            }
+        }
+        .Programmer => {
+            try {
+                let n = eval_programmer(line)?
+                a.show("DEC $n  HEX ${to_radix(n, 16)}  OCT ${to_radix(n, 8)}  BIN ${to_radix(n, 2)}")
+            } catch {
+                e => a.show(e.message())
+            }
+        }
+    }
+}
+
+fn App.switch_mode(mut a: App, mode: Mode) -> str {
+    a.mode = mode
+    a.standard = Standard.new()
+    "mode: ${mode.title()}\n"
+}
+
+fn App.use_theme(mut a: App, theme: Theme) -> str {
+    a.theme = theme
+    let line = "theme: ${theme.title()} ${theme.palette().bg}"
+    if a.color { "${theme.paint(line)}\n" } else { "$line\n" }
+}
+
+fn App.command(mut a: App, line: str) -> str {
+    if line == ":std" { return a.switch_mode(.Standard) }
+    if line == ":sci" { return a.switch_mode(.Scientific) }
+    if line == ":prog" { return a.switch_mode(.Programmer) }
+    if line == ":theme" { return a.use_theme(a.theme.next()) }
+    if line.starts_with(":theme ") {
+        if parse_theme(line[7..line.len()].trim()) is .Some(t) { return a.use_theme(t) }
+        return "unknown theme\n"
+    }
+    if line == ":themes" { return swatches(a.theme, a.color) }
+    if line == ":css" { return a.theme.css_variables() }
+    if line == ":color on" { a.color = true; return "color: on\n" }
+    if line == ":color off" { a.color = false; return "color: off\n" }
+    if line == ":help" { return help_text() }
+    if line == ":quit" { a.quit = true; return "" }
+    "unknown command; try :help\n"
+}

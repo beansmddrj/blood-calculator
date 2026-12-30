@@ -1,0 +1,168 @@
+namespace blood_calculator
+
+/// Cursor shared by the scientific and programmer parsers.
+pub struct Cursor {
+    src: str,
+    at: u64 = 0,
+    depth: u64 = 0,
+}
+
+pub fn Cursor.new(src: str) -> Cursor {
+    Cursor { src: src.replace("×", "*").replace("÷", "/") }
+}
+
+/// Next non-space byte, or 0 at the end.
+pub fn Cursor.peek(mut c: Cursor) -> u8 {
+    while c.at < c.src.len() && c.src.byte(c.at) == ' ' { c.at = c.at + 1 }
+    c.byte_at(c.at)
+}
+
+pub fn Cursor.byte_at(c: Cursor, i: u64) -> u8 {
+    if i < c.src.len() { c.src.byte(i) } else { 0 }
+}
+
+pub fn Cursor.eat(mut c: Cursor, b: u8) -> bool {
+    if c.peek() != b { return false }
+    c.at = c.at + 1
+    true
+}
+
+pub fn Cursor.word(mut c: Cursor) -> str {
+    let _ = c.peek()
+    let start = c.at
+    while is_letter(c.byte_at(c.at)) { c.at = c.at + 1 }
+    c.src[start..c.at].clone()
+}
+
+/// Bounds recursion so hostile input cannot overflow the stack.
+pub fn Cursor.enter(mut c: Cursor) fails { CalcError } {
+    if c.depth >= 200 { fail CalcError.Syntax }
+    c.depth = c.depth + 1
+}
+
+pub fn is_letter(b: u8) -> bool { b >= 'a' && b <= 'z' }
+
+pub fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+pub fn eval_scientific(src: str) -> f64 fails { CalcError } {
+    let c = Cursor.new(src)
+    let x = sci_sum(mut c)?
+    if c.peek() != 0 { fail CalcError.Syntax }
+    x
+}
+
+fn sci_sum(mut c: Cursor) -> f64 fails { CalcError } {
+    let x = sci_product(mut c)?
+    while true {
+        if c.eat('+') {
+            x = apply(.Add, x, sci_product(mut c)?)?
+        } else if c.eat('-') {
+            x = apply(.Sub, x, sci_product(mut c)?)?
+        } else {
+            break
+        }
+    }
+    x
+}
+
+fn sci_product(mut c: Cursor) -> f64 fails { CalcError } {
+    let x = sci_signed(mut c)?
+    while true {
+        if c.eat('*') {
+            x = apply(.Mul, x, sci_signed(mut c)?)?
+        } else if c.eat('/') {
+            x = apply(.Div, x, sci_signed(mut c)?)?
+        } else if c.peek() == 'm' {
+            if c.word() != "mod" { fail CalcError.Syntax }
+            let y = sci_signed(mut c)?
+            if y == 0.0 { fail CalcError.Undefined }
+            x = x - y * std.f64.floor(x / y)
+        } else {
+            break
+        }
+    }
+    x
+}
+
+/// Unary minus binds looser than ^, so -2^2 is -4.
+fn sci_signed(mut c: Cursor) -> f64 fails { CalcError } {
+    c.enter()?
+    let x = if c.eat('-') { 0.0 - sci_signed(mut c)? } else { sci_power(mut c)? }
+    c.depth = c.depth - 1
+    x
+}
+
+/// Left-associative: 2^3^2 is (2^3)^2.
+fn sci_power(mut c: Cursor) -> f64 fails { CalcError } {
+    let x = sci_postfix(mut c)?
+    while c.eat('^') {
+        let negative = c.eat('-')
+        let e = sci_postfix(mut c)?
+        let y = if negative { 0.0 - e } else { e }
+        if x == 0.0 && y < 0.0 { fail CalcError.DivideByZero }
+        x = finite(std.f64.pow(x, y))?
+    }
+    x
+}
+
+fn sci_postfix(mut c: Cursor) -> f64 fails { CalcError } {
+    let x = sci_primary(mut c)?
+    while c.eat('!') { x = factorial(x)? }
+    x
+}
+
+fn sci_primary(mut c: Cursor) -> f64 fails { CalcError } {
+    if c.eat('(') { return sci_group(mut c)? }
+    let b = c.peek()
+    if is_digit(b) || b == '.' { return sci_number(mut c)? }
+    let name = c.word()
+    if name == "pi" { return std.f64.PI }
+    if name == "e" { return std.f64.E }
+    if !c.eat('(') { fail CalcError.Syntax }
+    let x = sci_group(mut c)?
+    if name == "sqrt" { return square_root(x)? }
+    if name == "log" || name == "ln" {
+        if x <= 0.0 { fail CalcError.InvalidInput }
+        return if name == "log" { std.f64.log10(x) } else { std.f64.ln(x) }
+    }
+    fail CalcError.Syntax
+}
+
+/// Parses the rest of a group whose "(" is already consumed.
+fn sci_group(mut c: Cursor) -> f64 fails { CalcError } {
+    c.enter()?
+    let x = sci_sum(mut c)?
+    if !c.eat(')') { fail CalcError.Syntax }
+    c.depth = c.depth - 1
+    x
+}
+
+fn sci_number(mut c: Cursor) -> f64 fails { CalcError } {
+    let start = c.at
+    while is_digit(c.byte_at(c.at)) || c.byte_at(c.at) == '.' { c.at = c.at + 1 }
+    // "e" is an exponent only when digits follow; otherwise it is left unconsumed.
+    if c.byte_at(c.at) == 'e' {
+        let next = c.at + 1
+        if c.byte_at(next) == '+' || c.byte_at(next) == '-' { next = next + 1 }
+        if is_digit(c.byte_at(next)) {
+            c.at = next
+            while is_digit(c.byte_at(c.at)) { c.at = c.at + 1 }
+        }
+    }
+    let x = try { std.num.parse_f64(c.src[start..c.at])? } catch {
+        std.Malformed { .. } => { fail CalcError.Syntax }
+    }
+    finite(x)?
+}
+
+fn factorial(x: f64) -> f64 fails { CalcError } {
+    if x < 0.0 || x != std.f64.floor(x) { fail CalcError.InvalidInput }
+    if x > 170.0 { fail CalcError.Overflow }
+    let out: f64 = 1.0
+    let n: f64 = 2.0
+    while n <= x {
+        out = out * n
+        n = n + 1.0
+    }
+    out
+}

@@ -1,0 +1,203 @@
+namespace blood_calculator.bridge
+
+// Line protocol for the GUI in ui/: one command in, one JSON reply out.
+// std <keys> | recall <number> | sci <expr> | prog <expr> | mem <ms|mr|mc|m+|m-> [expr] | reset
+
+@derive(std.Json)
+pub struct Reply {
+    display: str = "",
+    expression: str = "",
+    error: bool = false,
+    hex: str = "",
+    oct: str = "",
+    bin: str = "",
+    memory: Vec<str> = [],
+}
+
+pub struct Session {
+    standard: blood_calculator.Standard = blood_calculator.Standard {},
+    expression: str = "",
+    memory: Vec<f64> = [],
+}
+
+pub fn Session.new() -> Session { Session {} }
+
+fn symbol(op: blood_calculator.Op) -> str {
+    match op {
+        .Add => "+",
+        .Sub => "−",
+        .Mul => "×",
+        .Div => "÷",
+    }
+}
+
+fn number(x: f64) -> str { blood_calculator.format_number(x) }
+
+/// Presses one key and rebuilds the line shown above the display.
+fn Session.press(mut s: Session, key: u8) {
+    if key == ' ' { return }
+    let had_error = s.standard.error.is_some()
+    let acc = s.standard.acc
+    let value = s.standard.value
+    let pending = s.standard.pending
+    let repeat = s.standard.repeat
+    s.standard.press(key)
+    if had_error && s.standard.error.is_some() { return }
+    if key == '=' && !had_error {
+        s.expression = if pending is .Some(op) {
+            "${number(acc)} ${symbol(op)} ${number(value)} ="
+        } else if repeat is .Some(r) {
+            "${number(value)} ${symbol(r.op)} ${number(r.operand)} ="
+        } else {
+            "${number(value)} ="
+        }
+    } else if s.standard.error.is_none() {
+        s.refresh_expression(key != 'e')
+    }
+}
+
+fn Session.refresh_expression(mut s: Session, with_operand: bool) {
+    if s.standard.pending is .Some(op) {
+        let line = "${number(s.standard.acc)} ${symbol(op)}"
+        // A computed operand (%, 1/x, recall) is shown; a typed one is only in the display.
+        if with_operand && s.standard.has_operand && s.standard.typed.is_empty() {
+            line = "$line ${number(s.standard.value)}"
+        }
+        s.expression = line
+    } else {
+        s.expression = ""
+    }
+}
+
+fn Session.recall(mut s: Session, x: f64) {
+    if s.standard.error.is_some() { s.standard = blood_calculator.Standard.new() }
+    s.standard.set_operand(x)
+    s.refresh_expression(true)
+}
+
+fn Session.reply(s: Session) -> Reply {
+    let reply = Reply {}
+    for i in 0..s.memory.len() {
+        reply.memory.push(number(s.memory[s.memory.len() - 1 - i]))
+    }
+    reply
+}
+
+fn Session.standard_reply(s: Session) -> Reply {
+    let reply = s.reply()
+    reply.display = s.standard.display()
+    reply.expression = s.expression.clone()
+    reply.error = s.standard.error.is_some()
+    reply
+}
+
+fn Session.failure(s: Session, e: blood_calculator.CalcError) -> Reply {
+    let reply = s.reply()
+    reply.display = e.message()
+    reply.error = true
+    reply
+}
+
+/// MS stores a new entry; M+ and M- adjust the newest one.
+fn Session.remember(mut s: Session, action: str, x: f64) fails { blood_calculator.CalcError } {
+    if action == "ms" || s.memory.is_empty() {
+        s.memory.push(if action == "m-" { 0.0 - x } else { x })
+        return
+    }
+    let last = s.memory.len() - 1
+    let op: blood_calculator.Op = if action == "m-" { .Sub } else { .Add }
+    s.memory[last] = blood_calculator.apply(op, s.memory[last], x)?
+}
+
+fn Session.memory_command(mut s: Session, rest: str) -> Reply {
+    let cut = rest.find(" ") ?? rest.len()
+    let action = rest[0..cut].clone()
+    let expr = rest[cut..rest.len()].trim()
+    if action == "mc" {
+        s.memory.clear()
+    } else if action == "mr" {
+        if !s.memory.is_empty() { s.recall(s.memory[s.memory.len() - 1]) }
+    } else if action == "ms" || action == "m+" || action == "m-" {
+        // With no expression the keypad value is stored; an error on screen has none.
+        if !expr.is_empty() || s.standard.error.is_none() {
+            try {
+                let x = if expr.is_empty() {
+                    s.standard.value
+                } else {
+                    blood_calculator.eval_scientific(expr)?
+                }
+                s.remember(action, x)?
+                // Further digits start a new number instead of extending the stored one.
+                if expr.is_empty() { s.recall(x) }
+            } catch {
+                e => { return s.failure(e) }
+            }
+        }
+    } else {
+        return s.failure(.Syntax)
+    }
+    s.standard_reply()
+}
+
+pub fn Session.respond(mut s: Session, input: str) -> Reply {
+    let line = input.trim()
+    let cut = line.find(" ") ?? line.len()
+    let command = line[0..cut].clone()
+    let rest = line[cut..line.len()].trim()
+    if command == "std" {
+        for i in 0..rest.len() {
+            if !blood_calculator.is_standard_key(rest.byte(i)) { return s.failure(.Syntax) }
+        }
+        for i in 0..rest.len() { s.press(rest.byte(i)) }
+        return s.standard_reply()
+    }
+    if command == "recall" {
+        try { s.recall(std.num.parse_f64(rest)?) } catch {
+            std.Malformed { .. } => { return s.failure(.Syntax) }
+        }
+        return s.standard_reply()
+    }
+    if command == "mem" { return s.memory_command(rest) }
+    if command == "reset" {
+        s.standard = blood_calculator.Standard.new()
+        s.expression = ""
+        return s.standard_reply()
+    }
+    if command == "sci" {
+        try {
+            let reply = s.reply()
+            reply.display = number(blood_calculator.eval_scientific(rest)?)
+            return reply
+        } catch {
+            e => { return s.failure(e) }
+        }
+    }
+    if command == "prog" {
+        try {
+            let n = blood_calculator.eval_programmer(rest)?
+            let reply = s.reply()
+            reply.display = "$n"
+            reply.hex = blood_calculator.to_radix(n, 16)
+            reply.oct = blood_calculator.to_radix(n, 8)
+            reply.bin = blood_calculator.to_radix(n, 2)
+            return reply
+        } catch {
+            e => { return s.failure(e) }
+        }
+    }
+    s.failure(.Syntax)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let session = Session.new()
+    let pending = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut pending)? != 0 {
+        while true {
+            let end = pending.view_of().find_byte(0, pending.len(), '\n')
+            if end == pending.len() { break }
+            let line = std.text.from_utf8_lossy(pending.view_of()[0..end])
+            pending.consume(end + 1)
+            std.sys.Stdio.write_out("${std.json.encode(session.respond(line))}\n")?
+        }
+    }
+}

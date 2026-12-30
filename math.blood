@@ -1,0 +1,89 @@
+namespace blood_calculator
+
+@derive(Copy, Eq, Show)
+pub enum CalcError { DivideByZero, Undefined, InvalidInput, Overflow, Syntax }
+
+pub fn CalcError.message(e: CalcError) -> str {
+    match e {
+        .DivideByZero => "Cannot divide by zero",
+        .Undefined => "Result is undefined",
+        .InvalidInput => "Invalid input",
+        .Overflow => "Overflow",
+        .Syntax => "Invalid expression",
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Op { Add, Sub, Mul, Div }
+
+pub fn finite(x: f64) -> f64 fails { CalcError } {
+    if std.f64.is_nan(x) { fail CalcError.InvalidInput }
+    if std.f64.is_infinite(x) { fail CalcError.Overflow }
+    x
+}
+
+pub fn apply(op: Op, a: f64, b: f64) -> f64 fails { CalcError } {
+    let r = match op {
+        .Add => a + b,
+        .Sub => a - b,
+        .Mul => a * b,
+        .Div => {
+            if b == 0.0 {
+                if a == 0.0 { fail CalcError.Undefined }
+                fail CalcError.DivideByZero
+            }
+            a / b
+        }
+    }
+    finite(r)?
+}
+
+pub fn square_root(x: f64) -> f64 fails { CalcError } {
+    if x < 0.0 { fail CalcError.InvalidInput }
+    std.f64.sqrt(x)
+}
+
+/// Shows 16 significant digits, switching to exponent form outside 1e-9..1e16.
+pub fn format_number(x: f64) -> str {
+    if x == 0.0 { return "0" }
+    let sci = std.text.fmt_f64_sci(x, 15)
+    let mark = sci.find("e") ?? sci.len()
+    let digits = ""
+    for i in 0..mark {
+        let b = sci.byte(i)
+        if b >= '0' && b <= '9' { digits.push_byte(b) }
+    }
+    let count = digits.len()
+    while count > 1 && digits.byte(count - 1) == '0' { count = count - 1 }
+    let from = mark + 1
+    if sci.byte(from) == '+' { from = from + 1 }
+    let exp = std.num.parse_i64(sci[from..sci.len()]) ?? 0
+
+    let out = ""
+    if x < 0.0 { out.push("-") }
+    if exp >= 16 || exp < -9 {
+        out.push(digits[0..1])
+        if count > 1 {
+            out.push(".")
+            out.push(digits[1..count])
+        }
+        out.push("e")
+        if exp >= 0 { out.push("+") }
+        out.push("$exp")
+    } else if exp >= 0 {
+        let whole = exp.to_u64() + 1
+        if count > whole {
+            out.push(digits[0..whole])
+            out.push(".")
+            out.push(digits[whole..count])
+        } else {
+            out.push(digits[0..count])
+            for _ in count..whole { out.push("0") }
+        }
+    } else {
+        out.push("0.")
+        for _ in 0..(-exp - 1).to_u64() { out.push("0") }
+        out.push(digits[0..count])
+    }
+    out
+}

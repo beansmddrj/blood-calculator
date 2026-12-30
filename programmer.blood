@@ -1,0 +1,124 @@
+namespace blood_calculator
+
+// QWORD values are two's-complement i64: max u64 reads back as -1.
+
+@overflow(wrap)
+fn wrapping_add(a: i64, b: i64) -> i64 { a + b }
+
+@overflow(wrap)
+fn wrapping_sub(a: i64, b: i64) -> i64 { a - b }
+
+@overflow(wrap)
+fn wrapping_mul(a: i64, b: i64) -> i64 { a * b }
+
+pub fn eval_programmer(src: str) -> i64 fails { CalcError } {
+    let c = Cursor.new(src)
+    let x = int_sum(mut c)?
+    if c.peek() != 0 { fail CalcError.Syntax }
+    x
+}
+
+fn int_sum(mut c: Cursor) -> i64 fails { CalcError } {
+    let x = int_product(mut c)?
+    while true {
+        if c.eat('+') {
+            x = wrapping_add(x, int_product(mut c)?)
+        } else if c.eat('-') {
+            x = wrapping_sub(x, int_product(mut c)?)
+        } else {
+            break
+        }
+    }
+    x
+}
+
+fn int_product(mut c: Cursor) -> i64 fails { CalcError } {
+    let x = int_signed(mut c)?
+    while true {
+        if c.eat('*') {
+            x = wrapping_mul(x, int_signed(mut c)?)
+        } else if c.eat('/') {
+            x = int_divide(x, int_signed(mut c)?)?
+        } else if c.peek() == 'm' || c.peek() == '%' {
+            if !c.eat('%') && c.word() != "mod" { fail CalcError.Syntax }
+            x = int_remainder(x, int_signed(mut c)?)?
+        } else {
+            break
+        }
+    }
+    x
+}
+
+/// Truncates toward zero.
+fn int_divide(a: i64, b: i64) -> i64 fails { CalcError } {
+    if b == 0 {
+        if a == 0 { fail CalcError.Undefined }
+        fail CalcError.DivideByZero
+    }
+    // MIN / -1 traps even under @overflow(wrap).
+    if b == -1 { return wrapping_sub(0, a) }
+    a / b
+}
+
+fn int_remainder(a: i64, b: i64) -> i64 fails { CalcError } {
+    if b == 0 { fail CalcError.Undefined }
+    if b == -1 { return 0 }
+    a % b
+}
+
+fn int_signed(mut c: Cursor) -> i64 fails { CalcError } {
+    c.enter()?
+    let x = if c.eat('-') {
+        wrapping_sub(0, int_signed(mut c)?)
+    } else if c.eat('(') {
+        let inner = int_sum(mut c)?
+        if !c.eat(')') { fail CalcError.Syntax }
+        inner
+    } else {
+        int_literal(mut c)?
+    }
+    c.depth = c.depth - 1
+    x
+}
+
+/// Decimal, 0x, 0o or 0b literal of up to 64 bits.
+fn int_literal(mut c: Cursor) -> i64 fails { CalcError } {
+    let _ = c.peek()
+    let radix: u8 = 10
+    if c.byte_at(c.at) == '0' {
+        let tag = c.byte_at(c.at + 1)
+        if tag == 'x' || tag == 'X' { radix = 16 }
+        if tag == 'o' { radix = 8 }
+        if tag == 'b' { radix = 2 }
+        if radix != 10 { c.at = c.at + 2 }
+    }
+    let start = c.at
+    // Stop before the "mod" operator; "m" is never a digit.
+    while is_alphanumeric(c.byte_at(c.at)) && c.byte_at(c.at) != 'm' { c.at = c.at + 1 }
+    let bits = try { std.num.parse_u64_radix(c.src[start..c.at], radix)? } catch {
+        std.Malformed { .. } => { fail CalcError.Syntax }
+        std.Overflow { .. } => { fail CalcError.Overflow }
+    }
+    bits.to_i64()
+}
+
+fn is_alphanumeric(b: u8) -> bool {
+    is_digit(b) || is_letter(b) || (b >= 'A' && b <= 'Z')
+}
+
+pub fn to_radix(value: i64, radix: u64) -> str {
+    let bits = value.to_u64()
+    let reversed = Vec.new<u8>()
+    while true {
+        let d = (bits % radix).to_u8()
+        reversed.push(if d < 10 { '0' + d } else { 'A' + (d - 10) })
+        bits = bits / radix
+        if bits == 0 { break }
+    }
+    let out = ""
+    while reversed.len() > 0 {
+        out.push_byte(reversed[reversed.len() - 1] & 127)
+        reversed.truncate(reversed.len() - 1)
+    }
+    out
+}
